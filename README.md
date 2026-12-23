@@ -11,7 +11,7 @@
 
 ![GitHub top language](https://img.shields.io/github/languages/top/smart-home-automation-system/weather-service?style=plastic)
 ![Java](https://img.shields.io/badge/java-21-yellow?style=plastic)
-![SpringBoot](https://img.shields.io/badge/SpringBoot-4.1.2-blue?style=plastic)
+![SpringBoot](https://img.shields.io/badge/SpringBoot-4.2.1-blue?style=plastic)
 [![Coverage](https://sonarcloud.io/api/project_badges/measure?project=smart-home-automation-system_weather-service&metric=coverage)](https://sonarcloud.io/summary/new_code?id=smart-home-automation-system_weather-service)
 [![Lines of Code](https://sonarcloud.io/api/project_badges/measure?project=smart-home-automation-system_weather-service&metric=ncloc)](https://sonarcloud.io/summary/new_code?id=smart-home-automation-system_weather-service)
 
@@ -88,7 +88,7 @@ Everything is non-blocking (Spring WebFlux / Reactor):
   opens an episode with one household message (`smog warning`, the particles of the reading); a level at
   `weather.air.clear-level` (3 - moderate; below the smog level) or below held as long closes it (`smog over`).
   The hold is judged by the times the sensor measured; no reminders, no SMS (owner). The messages are the JSON
-  `HouseholdNotification` of smart-home-sdk 1.21.0 through the `household` category, worded by
+  `HouseholdNotification` of smart-home-sdk through the `household` category, worded by
   notification-service (which must read the two events first - HAS-430). The episodes are rows of
   `air_quality_alert` (V4), so a restart goes on with the open one.
 - **The laser of the air quality sensor** (HAS-437): `GET /api/air/runtime` once an hour (not configurable) -
@@ -131,14 +131,14 @@ Everything is non-blocking (Spring WebFlux / Reactor):
   `database-user`, `database-password`) are bound to the `database.*` prefix that
   `cholewa-commons` consumes; Flyway derives its JDBC URL from them (`--flyway-url=...`
   overrides it). Only `database.pool.max-size: 2` is pinned here, this service's share of the
-  22 backend connections of the managed database. **With the real values a local run writes to the
+  47 backend connections of the managed database. **With the real values a local run writes to the
   production database** - rehearse on a throwaway PostgreSQL instead (CLAUDE.md).
 
 # API
 
-Base path `/home/weather` (`spring.webflux.base-path`), reads only. Not routed by
-`api-gateway-service` yet (HAS-239): reachable inside the cluster or through a port-forward. Every
-date-time is house time without an offset.
+Base path `/home/weather` (`spring.webflux.base-path`), reads only, routed by
+`api-gateway-service` as an allowlist of these three paths (HAS-239). Every date-time is house time
+without an offset.
 
 | Method | Path | What |
 |---|---|---|
@@ -146,7 +146,8 @@ date-time is house time without an offset.
 | GET | `/status` | `gateway {deviceId, reachable, checkedAt}`, `lastReadingAt`, `silent`, `airSensor {address, reachable, checkedAt, lastReadingAt, silent, smog {since, level}, laser {hours, readAt, lifeHours, warn}}` (HAS-427, HAS-429, HAS-437) |
 | GET | `/history?metric=&from=&to=` | one metric over a range: `metric`, `from`, `to`, `bucketSeconds`, `points: [{at, avg, min, max}]` |
 
-**Metrics** (the names of `/current` and of `metric`; the unit is the one the gateway reports):
+**Metrics** (the names of `/current` and of `metric`; the unit is the one the gateway reports,
+except for `precipitation`, which the service converts):
 
 | Metric | Unit | Notes |
 |---|---|---|
@@ -159,8 +160,8 @@ date-time is house time without an offset.
 | `wind` | m/s | |
 | `gust` | m/s | |
 | `windDirection` | ° | history: the circular mean (350 and 10 average to 0), no `min` / `max` |
-| `raining` | `true` / `false` | history: 1 / 0 - `avg` is the share of the readings with rain |
-| `precipitation` | **not confirmed** | the running total of the station as the gateway reports it (4311 in October 2026); compare with the app on the first rain. History: `max - min` of a bucket is its rain |
+| `raining` | `true` / `false` | the flag of a wet sensor, not of rain that was measured (on for hours of fog); history: 1 / 0 - `avg` is the share of the readings with rain |
+| `precipitation` | mm | the running total of the station, one decimal (HAS-631, below). History: `max - min` of a bucket is its rain. The gauge does not measure snow |
 | `battery` | % | |
 | `voltage` | V | |
 | `pm1` | µg/m³ | the air quality sensor (HAS-427), a whole number; history since HAS-428 |
@@ -168,6 +169,11 @@ date-time is house time without an offset.
 | `pm10` | µg/m³ | PM10, the same |
 | `airQualityLevel` | 1 - 6 | the level the sensor gives (the GIOS scale, 1 very good ... 6 very bad), measured with the newest of the three |
 
+- `precipitation`: the gateway reports a counter that moves in whole units, and one unit is **0.1 mm** -
+  established on 2026-12-23 from 68 days of history (4311 -> 5362 = 105.1 mm) against Open-Meteo for
+  Krakow-Balice: 14.2 against 12.5 mm on 22 October, 13.2 against 13.3 mm on 21 December. The service
+  multiplies it by 0.1 when it takes a reading in (5362 -> 536.2), so it is stored and served in mm.
+  **Snow is not counted**: nothing on the snowy days of 23-28 November 2026.
 - `/current`: a metric never received is missing - never `null` or zero; `{}` before the first
   reading. `measuredAt` is the newest time the station is known to have had the value (a value that
   does not change is confirmed by every read of the gateway), `stale` is true when that is older
@@ -197,8 +203,8 @@ date-time is house time without an offset.
   a metric never received is NULL; a value that does not fit its column is stored as NULL (WARN).
   Columns: `temperature` (°C, 0.1), `humidity` (%), `dew_point` (°C, 0.01), `pressure` (hPa at
   the station, 0.01), `illuminance` (lx), `uv` (0.1), `wind` and `gust` (m/s, 0.01),
-  `wind_direction` (°), `raining`, `precipitation` (the running total of the station - unit not
-  confirmed yet), `battery` (%), `voltage` (V, 0.01). Kept for `weather.retention` (730 days).
+  `wind_direction` (°), `raining`, `precipitation` (the running total of the station, mm, 0.1 -
+  the raw counter before V6), `battery` (%), `voltage` (V, 0.01). Kept for `weather.retention` (730 days).
 - `V3__air_quality.sql` (HAS-428) - the air quality on the same rows: `pm1`, `pm25`, `pm10` (µg/m³) and
   `air_quality_level` (1 - 6), whole numbers, nullable - a row written before V3, or while the sensor was
   never read, has none. A new reading of the sensor alone writes a row of the whole state; the retention
@@ -209,6 +215,10 @@ date-time is house time without an offset.
 - `V5__air_sensor_runtime.sql` (HAS-437) - `air_sensor_runtime`: the hours the laser of a sensor has run, one
   row per sensor (its registry id, unique), `read_at` the read that changed it, `warned_at_hours` the step of the
   last warning to order a new sensor (empty before the first); written on a change only (`timestamptz`).
+- `V6__precipitation_in_millimetres.sql` (HAS-631) - divides the stored `precipitation` by 10. **There is no
+  rollback below 0.9.0 once it ran**: an older build starts on the migrated database and writes the raw counter
+  next to the millimetres. Nothing is lost by it - the counter moves in whole units, so `precipitation * 10` gives
+  the raw values back.
 - `V2__station_alert.sql` - `station_alert`: the alerts of the watch that are open now, one row per
   watch (`STATION`, `GATEWAY`, `AIR_SENSOR` since HAS-429 - the id of the air quality sensor then) with the id of the station in the registry, since when and when the
   household was last told (`timestamptz`); removed when it is over. An alert about a station the
