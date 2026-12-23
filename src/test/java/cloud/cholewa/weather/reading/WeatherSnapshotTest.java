@@ -5,6 +5,7 @@ import cloud.cholewa.home.model.DeviceKind;
 import cloud.cholewa.home.model.RoomName;
 import cloud.cholewa.home.model.SmartDevice;
 import cloud.cholewa.home.model.SmartVendor;
+import cloud.cholewa.shelly.model.BthomeSensorStatus;
 import cloud.cholewa.weather.air.AirQuality;
 import cloud.cholewa.weather.air.AirSensorClient;
 import cloud.cholewa.weather.air.AirStateResponse;
@@ -92,6 +93,24 @@ class WeatherSnapshotTest {
 
         assertThat(currentWeather.readings()).containsKey(Metric.PRESSURE);
         verify(repository, times(1)).findFirstByOrderByIdDesc();
+        verify(repository, never()).save(any());
+    }
+
+    //HAS-631: a row holds mm already - the restore takes it as it is, and the raw counter the gateway still
+    //shows is the same value then: no change, no row
+    @Test
+    void should_never_convert_the_restored_precipitation_again() {
+        when(repository.findFirstByOrderByIdDesc()).thenReturn(Mono.just(WeatherReadingEntity.builder()
+            .id(7L).measuredAt(LocalDateTime.of(2026, 10, 16, 9, 0)).precipitation(new BigDecimal("536.2")).build()));
+
+        sut.snapshot().block();
+
+        assertThat(currentWeather.readings().get(Metric.PRECIPITATION).number()).isEqualTo(new BigDecimal("536.2"));
+
+        final BthomeSensorStatus gauge = BthomeSensorStatus.builder().id(206).value(5362).lastUpdatedTs(AT.getEpochSecond()).build();
+        currentWeather.seed(Metric.PRECIPITATION, SensorReadings.of(Metric.PRECIPITATION, gauge).orElseThrow());
+        sut.snapshot().block();
+
         verify(repository, never()).save(any());
     }
 

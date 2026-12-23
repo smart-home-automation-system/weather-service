@@ -25,7 +25,7 @@ class WeatherServiceApplicationTest {
     void contextLoads() {
     }
 
-    //the pool is this service's share of the 22 connections of the managed database; a lost or
+    //the pool is this service's share of the 47 connections of the managed database; a lost or
     //mistyped key falls back to the library default without a sound
     @Test
     void should_keep_the_connection_pool_at_its_share_of_the_database_budget() {

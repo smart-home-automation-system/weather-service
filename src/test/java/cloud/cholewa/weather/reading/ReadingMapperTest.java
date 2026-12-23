@@ -50,7 +50,7 @@ class ReadingMapperTest {
         readings.put(Metric.VOLTAGE, number("4.2"));
         readings.put(Metric.HUMIDITY, number("98"));
         readings.put(Metric.TEMPERATURE, number("4.4"));
-        readings.put(Metric.PRECIPITATION, number("4311"));
+        readings.put(Metric.PRECIPITATION, number("431.1"));
         readings.put(Metric.ILLUMINANCE, number("3310.0"));
         readings.put(Metric.RAIN, Reading.flag(true, AT));
         readings.put(Metric.WIND, number("1.1"));
@@ -66,7 +66,7 @@ class ReadingMapperTest {
 
         assertThat(entity).isEqualTo(new WeatherReadingEntity(null, LOCAL, new BigDecimal("4.4"), 98, new BigDecimal("4.11"),
             new BigDecimal("993.30"), 3310, new BigDecimal("0.0"), new BigDecimal("1.10"), new BigDecimal("1.70"), 173,
-            true, new BigDecimal("4311.0"), 100, new BigDecimal("4.20"), 22, 30, 31, 2));
+            true, new BigDecimal("431.1"), 100, new BigDecimal("4.20"), 22, 30, 31, 2));
         assertThat(mapperLog.list).isEmpty();
     }
 

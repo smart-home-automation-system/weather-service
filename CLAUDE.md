@@ -21,19 +21,21 @@ the service code) holds everywhere else.
   `StationWatch`, Discord channel `alerts` through `notification-service`);
   calls `database-service` (device registry) over k8s DNS (`internal.service.database`), and the
   gateway of the station through `shelly-client` (`Shelly.GetComponents`, reads only). The read API
-  (HAS-238) is not routed by `api-gateway-service` yet (HAS-239 - GET-only, like the presence
-  allowlist). Its callers to come: the dashboard (`UNKNOWN_METRIC` needs a text there), the blinds
-  schedules (HAS-247), the overview.
-- Uses libraries: `cholewa-commons` 1.14.0 (pool, error contract, connection names,
+  (HAS-238) is routed by `api-gateway-service` as a GET allowlist of its three paths (HAS-239) - a new
+  endpoint needs a gateway release. Read by the dashboard; `/current` also by blinds, energy, gate, amx and
+  heating - none of them reads `precipitation`.
+- Spring Boot 4.2.1 and `spring-boot-starter-rabbitmq` since HAS-631; the plugins of Maven by the Boot parent except tidy.
+- Uses libraries: `cholewa-commons` 2.0.0 (pool, error contract, connection names,
   `NotificationPublisher`, the required properties, Logbook in the reactive chain, the scheduler pool and
-  `ScheduledPass`), `smart-home-sdk` 1.21.0 (`DeviceKind.AIR_QUALITY_SENSOR`, `BleboxBinding`, the smog events), `shelly-client`
-  2.7.0 (the decoder, `dynamicComponents` - added to the library for this service in HAS-236).
-- Database: own database `home-automation-weather`, pool `database.pool.max-size: 2` (heating 2 /
-  database 4 / water 2 / presence 2 / blinds 2 / weather 2 = 14 of 22), pinned by
+  `ScheduledPass`), `smart-home-sdk` 1.32.0 (`DeviceKind.AIR_QUALITY_SENSOR`, `BleboxBinding`, the smog events), `shelly-client`
+  2.9.0 (the decoder, `dynamicComponents` - added to the library for this service in HAS-236).
+- Database: own database `home-automation-weather`, pool `database.pool.max-size: 2` (its share of the
+  47 connections, the split is in `organization.md`), pinned by
   `WeatherServiceApplicationTest`. `V1__weather_reading.sql`, `V2__station_alert.sql`, `V3__air_quality.sql`
   (HAS-428: `pm1`, `pm25`, `pm10`, `air_quality_level` on `weather_reading`, SMALLINT, nullable),
   `V4__air_quality_alert.sql` (HAS-429: the episodes of smog, one open at a time), `V5__air_sensor_runtime.sql`
-  (HAS-437: the hours of the laser, one row per sensor); the next migration is V6.
+  (HAS-437: the hours of the laser, one row per sensor), `V6__precipitation_in_millimetres.sql` (HAS-631: the stored
+  rain counter divided by 10); the next migration is V7.
 - Integrates with hardware: the WS90 (`08:b9:5f:d1:e6:71`, registry id 55) through the Plug S Gen3
   TREADMILL (registry id 54), paired in HAS-234 - the notes, the sensor ids and how to re-pair are in
   `deployment-tools/scripts/shelly/devices.md`. Every device runs with `enable_rpc: false`, so only
@@ -220,9 +222,18 @@ the service code) holds everywhere else.
   PostgreSQL SQL tested in Testcontainers; the wind direction is a circular mean without min/max, the
   rain 1/0. `OneAtATime` queues the history queries (the pool has 2; a waiter that is cancelled
   hands its turn on only after the one before it), each cut off after 10 s. `UNKNOWN_METRIC`
-  (`WeatherError`, pinned) lists the names there are and never echoes the request. The unit of
-  `precipitation` is **not confirmed** (raw 4311, the running total) - compare a day of rain with the
-  Shelly app.
+  (`WeatherError`, pinned) lists the names there are and never echoes the request. `precipitation` is
+  the running total of the station in **mm** (HAS-631, below).
+- **The rain gauge in millimetres** (HAS-631): one unit of the counter (`bthomesensor:206`, BTHome 0x5F) is
+  **0.1 mm** - established on 2026-12-23 from 68 days of history against Open-Meteo for Krakow-Balice (4311 -> 5362 =
+  105.1 mm; 14.2 against 12.5 mm on 22 October, 13.2 against 13.3 mm on 21 December). Converted in **one place**,
+  `SensorReadings`, which both the status topics and the read of the gateway go through; the state, the rows, the
+  restore from the latest row and the read API are in mm and never convert again (`SensorReadingsTest`,
+  `WeatherSnapshotTest`). `V6` divided the stored rows by 10 (`PrecipitationMigrationTest`) - lossless, the counter
+  moves in whole units, so `precipitation * 10` gives the raw values back. **No rollback below 0.9.0 once V6 ran**: an
+  older build starts on the migrated database and writes raw units next to the millimetres. The gauge does not measure
+  snow (23-28 November 2026: nothing counted). `raining` is only the flag of a wet sensor - it is on for hours of fog
+  with nothing counted; the blinds schedules read it, the amount never.
 - **The retention** (`WeatherRetention`, 03:10 house time): rows older than `weather.retention`
   (730d, `@DurationUnit(DAYS)`, 30d-3650d, `RetentionPropertiesTest`), never the latest row. The air quality
   rides the same rows (V3) - nothing of its own to delete.
