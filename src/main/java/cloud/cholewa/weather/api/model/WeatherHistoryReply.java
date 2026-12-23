@@ -32,8 +32,8 @@ public record WeatherHistoryReply(
      * the average rounded to 2 decimals. For {@code raining} a reading counts as 1 when it rained and
      * 0 when not: the average is the share of the readings with rain. For {@code windDirection} the
      * average is the circular mean (350 and 10 average to 0) and there is no {@code min} or {@code max}.
-     * For {@code precipitation}, a running total of the station, {@code max - min} is the rain of the
-     * bucket.
+     * For {@code precipitation}, a running total of the station in mm, {@code max - min} is the rain of
+     * the bucket.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Point(LocalDateTime at, BigDecimal avg, BigDecimal min, BigDecimal max) {
