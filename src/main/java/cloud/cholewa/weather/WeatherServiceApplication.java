@@ -5,6 +5,7 @@ import cloud.cholewa.weather.config.InternalServiceProperties;
 import cloud.cholewa.weather.config.LaserProperties;
 import cloud.cholewa.weather.config.MonitorProperties;
 import cloud.cholewa.weather.config.NotificationConnectionProperties;
+import cloud.cholewa.weather.config.RainProperties;
 import cloud.cholewa.weather.config.RetentionProperties;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -17,7 +18,8 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
     MonitorProperties.class,
     RetentionProperties.class,
     AirProperties.class,
-    LaserProperties.class
+    LaserProperties.class,
+    RainProperties.class
 })
 public class WeatherServiceApplication {
 

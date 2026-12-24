@@ -33,6 +33,9 @@ import java.util.concurrent.atomic.AtomicReference;
 //later time is no new reading - no row for it - but it says the value still holds then. The read API
 //shows a value with that time and judges by it whether the value is stale (HAS-238): a value that never
 //changes, the battery or the rain for days, is as fresh as the last packet that carried it.
+//Apart from both, what the gateway itself reported since the start of the pod (reported, reportedAt - HAS-632): the
+//restored state is dated by the latest row, and a row of the air quality sensor alone is newer than the last word of
+//a silent station. The rain is judged by these - a gauge nobody heard must not read as one that stands still.
 //The listener runs on several threads (prefetch 3), hence one lock for the map - a reading of one
 //metric and a snapshot of all of them must not interleave
 @Slf4j
@@ -49,6 +52,8 @@ public class CurrentWeather {
     private boolean changedSinceSnapshot;
     private final AtomicReference<StationLink> link = new AtomicReference<>();
     private final AtomicReference<Instant> heardAt = new AtomicReference<>();
+    private final Map<Metric, Instant> reported = new EnumMap<>(Metric.class);
+    private final AtomicReference<Instant> reportedAt = new AtomicReference<>();
 
     //true when the reading became the state
     public boolean observe(final Metric metric, final Reading reading) {
@@ -56,6 +61,7 @@ public class CurrentWeather {
         synchronized (readings) {
             final Reading held = readings.get(metric);
             if (reading.sameAs(held)) {
+                report(metric, reading.measuredAt());
                 return false;
             }
             if (held != null && reading.measuredAt().isBefore(held.measuredAt())) {
@@ -92,14 +98,31 @@ public class CurrentWeather {
     private void take(final Metric metric, final Reading reading) {
         readings.put(metric, reading);
         confirmed.put(metric, reading.measuredAt());
+        report(metric, reading.measuredAt());
         changedSinceSnapshot = true;
     }
 
     //under the lock of the map; a time ahead of the pod is not taken, as for heardAt
     private void confirm(final Metric metric, final Instant at) {
-        if (!at.isAfter(clock.instant().plus(CLOCK_TOLERANCE))) {
-            confirmed.merge(metric, at, (held, next) -> next.isAfter(held) ? next : held);
+        if (!isAhead(at)) {
+            confirmed.merge(metric, at, CurrentWeather::later);
+            report(metric, at);
         }
+    }
+
+    //under the lock of the map; never a time ahead of the pod
+    private void report(final Metric metric, final Instant at) {
+        if (!isAhead(at)) {
+            reported.merge(metric, at, CurrentWeather::later);
+        }
+    }
+
+    private boolean isAhead(final Instant at) {
+        return at.isAfter(clock.instant().plus(CLOCK_TOLERANCE));
+    }
+
+    private static Instant later(final Instant held, final Instant next) {
+        return held == null || next.isAfter(held) ? next : held;
     }
 
     private static boolean sameValue(final Reading held, final Reading reading) {
@@ -112,7 +135,7 @@ public class CurrentWeather {
     public void restore(final Map<Metric, Reading> stored) {
         synchronized (readings) {
             stored.forEach((metric, reading) -> {
-                heard(reading.measuredAt());
+                moveHeardAt(reading.measuredAt());
                 final Reading held = readings.get(metric);
                 if (held == null || held.measuredAt().isBefore(reading.measuredAt())) {
                     readings.put(metric, reading);
@@ -127,10 +150,12 @@ public class CurrentWeather {
         synchronized (readings) {
             readings.clear();
             confirmed.clear();
+            reported.clear();
             changedSinceSnapshot = false;
         }
         link.set(null);
         heardAt.set(null);
+        reportedAt.set(null);
     }
 
     public void link(final StationLink current) {
@@ -139,11 +164,18 @@ public class CurrentWeather {
 
     //the station was heard at this time (its own) - only a later time moves heardAt
     public void heard(final Instant at) {
-        if (at.isAfter(clock.instant().plus(CLOCK_TOLERANCE))) {
-            log.debug("The station was heard at {} by the clock of the gateway, ahead of the service - not taken", at);
-            return;
+        if (moveHeardAt(at)) {
+            reportedAt.accumulateAndGet(at, CurrentWeather::later);
         }
-        heardAt.accumulateAndGet(at, (held, next) -> held == null || next.isAfter(held) ? next : held);
+    }
+
+    private boolean moveHeardAt(final Instant at) {
+        if (isAhead(at)) {
+            log.debug("The station was heard at {} by the clock of the gateway, ahead of the service - not taken", at);
+            return false;
+        }
+        heardAt.accumulateAndGet(at, CurrentWeather::later);
+        return true;
     }
 
     //empty until the station was heard - since the start, or since another station replaced it
@@ -164,6 +196,20 @@ public class CurrentWeather {
             readings.forEach((metric, reading) -> current.put(metric,
                 new Reading(reading.number(), reading.flag(), confirmed.getOrDefault(metric, reading.measuredAt()))));
             return current;
+        }
+    }
+
+    //when the gateway heard the station last by what it reported since the start - empty before that
+    public Optional<Instant> reportedAt() {
+        return Optional.ofNullable(reportedAt.get());
+    }
+
+    //one metric the gateway reported since the start, with the newest time it did - empty for a restored one it has
+    //not repeated yet
+    public Optional<Reported> reported(final Metric metric) {
+        synchronized (readings) {
+            return Optional.ofNullable(reported.get(metric))
+                .map(at -> new Reported(readings.get(metric), at));
         }
     }
 
@@ -191,6 +237,9 @@ public class CurrentWeather {
         synchronized (readings) {
             changedSinceSnapshot = true;
         }
+    }
+
+    public record Reported(Reading reading, Instant confirmedAt) {
     }
 
     public record Snapshot(Instant measuredAt, Map<Metric, Reading> readings) {
