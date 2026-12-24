@@ -99,6 +99,13 @@ Everything is non-blocking (Spring WebFlux / Reactor):
   info, and the warnings start anew. Never the household, never an SMS. The counter and the step of the last
   warning are the row of the sensor in `air_sensor_runtime` (V5), written on a change only, so a restart neither
   forgets the counter nor repeats a warning.
+- **The rain** (HAS-632) is judged once a minute from the counter of the gauge, never from the wet sensor of the
+  station: `weather.rain.start-amount` (0.2 mm; 0.1 - 5.0) within `weather.rain.start-within` (15 min; 5 min - 2 h) opens
+  an episode, dated by the first rise; `weather.rain.over-after` (30 min; 10 min - 6 h) without a rise closes it, dated by
+  the last one (a bare number of a duration is minutes). A silent station closes nothing. A rise after more than 10 min
+  without the gauge counts as an amount, never as a rate; a counter lower than before (a reset, a new battery) is a new
+  baseline and one WARN. The rises of the last day and the last episode are read back at the start, so a restart goes on
+  with a rain. Snow is not counted.
 - **The watch over the station** (HAS-237), after every refresh: no reading from the station for
   `weather.monitor.silent-after` (default 30 min, 10 min - 24 h) is an **alert** (level `error`),
   repeated as a **reminder** (`warn`) every `weather.monitor.reminder-interval` (default 1 h,
@@ -137,13 +144,14 @@ Everything is non-blocking (Spring WebFlux / Reactor):
 # API
 
 Base path `/home/weather` (`spring.webflux.base-path`), reads only, routed by
-`api-gateway-service` as an allowlist of these three paths (HAS-239). Every date-time is house time
+`api-gateway-service` as an allowlist of paths (HAS-239) - `/rain` comes with HAS-633. Every date-time is house time
 without an offset.
 
 | Method | Path | What |
 |---|---|---|
 | GET | `/current` | per metric `{value, measuredAt, stale}` |
 | GET | `/status` | `gateway {deviceId, reachable, checkedAt}`, `lastReadingAt`, `silent`, `airSensor {address, reachable, checkedAt, lastReadingAt, silent, smog {since, level}, laser {hours, readAt, lifeHours, warn}}` (HAS-427, HAS-429, HAS-437) |
+| GET | `/rain` | the rain by the counter of the gauge: `raining`, `since`, `lastRiseAt`, `endedAt`, `amount`, `rate`, `intensity`, `lastHour`, `last24Hours`, `today`, `sensorWet`, `measuredAt`, `stale` (HAS-632) |
 | GET | `/history?metric=&from=&to=` | one metric over a range: `metric`, `from`, `to`, `bucketSeconds`, `points: [{at, avg, min, max}]` |
 
 **Metrics** (the names of `/current` and of `metric`; the unit is the one the gateway reports,
@@ -184,6 +192,16 @@ except for `precipitation`, which the service converts):
   read, its `lastReadingAt` before it measured, its `laser` before the counter was first read - or brought back
   from its row). `laser.warn` is true from `weather.air.laser.warn-at-hours`. `silent` - of the station alone - is true when nothing was heard for 30 min - or at all since the start, while
   the alert waits for the threshold.
+- `/rain`: what is not known is left out - never 0 or false. Amounts in mm.
+  - `raining` - an episode of rain is open; absent while `stale`. `since`, `lastRiseAt`, `amount` - the open episode or
+    the last one, `endedAt` (its last rise) once it is over; absent when there was none.
+  - `rate` - mm/h over the last 10 min; `intensity` - `none` (0), `light` (below 2.5 mm/h), `moderate` (2.5 to below 10),
+    `heavy` (10 to below 50), `violent` (50 and more). Absent when the gauge was not heard in those 10 min; 0 and
+    `none` also in a pause of an open episode.
+  - `lastHour`, `last24Hours`, `today` (since 00:00 house time) - counted up to `measuredAt`; absent when the gauge was
+    not heard in that time or its readings do not reach back to its start.
+  - `sensorWet` - the flag of the station, the `raining` of `/current`: a **wet sensor**, not rain.
+  - `stale` - `measuredAt` is older than `weather.monitor.silent-after` (30 min).
 - `/history`: the rules of the hot-water history of water-service. `from` and `to` are local
   date-times without an offset (`2026-10-16T00:00:00`), `from` before `to`, the start included
   and the end not, at most 31 days, years 2000-9999 - anything else is a 400 without a code. The
@@ -219,6 +237,10 @@ except for `precipitation`, which the service converts):
   rollback below 0.9.0 once it ran**: an older build starts on the migrated database and writes the raw counter
   next to the millimetres. Nothing is lost by it - the counter moves in whole units, so `precipitation * 10` gives
   the raw values back.
+- `V7__rain_episode.sql` (HAS-632) - `rain_episode`: `since`, `last_rise_at`, `ended_at` (empty while open), `amount`
+  (mm), `peak_rate` (mm/h) and `counter`, the total of the gauge at the last rise - where the count goes on after a
+  restart. One open at a time (a partial unique index), written on a change, at most once a minute; kept as history
+  (`timestamptz`).
 - `V2__station_alert.sql` - `station_alert`: the alerts of the watch that are open now, one row per
   watch (`STATION`, `GATEWAY`, `AIR_SENSOR` since HAS-429 - the id of the air quality sensor then) with the id of the station in the registry, since when and when the
   household was last told (`timestamptz`); removed when it is over. An alert about a station the
