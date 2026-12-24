@@ -1,12 +1,15 @@
 package cloud.cholewa.weather.api;
 
 import cloud.cholewa.weather.api.model.CurrentMetric;
+import cloud.cholewa.weather.api.model.RainReply;
 import cloud.cholewa.weather.api.model.StationStatus;
 import cloud.cholewa.weather.api.model.WeatherHistoryReply;
 import cloud.cholewa.weather.config.ExceptionHandlerConfig;
 import cloud.cholewa.weather.current.CurrentWeatherQuery;
 import cloud.cholewa.weather.error.WeatherException;
 import cloud.cholewa.weather.history.WeatherHistoryService;
+import cloud.cholewa.weather.model.RainIntensity;
+import cloud.cholewa.weather.rain.RainQuery;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -49,6 +52,9 @@ class WeatherControllerTest {
 
     @MockitoBean
     private WeatherHistoryService weatherHistoryService;
+
+    @MockitoBean
+    private RainQuery rainQuery;
 
     @Test
     void should_answer_the_current_weather() {
@@ -133,6 +139,48 @@ class WeatherControllerTest {
             .exchange()
             .expectStatus().isOk()
             .expectBody().json("{\"silent\": true}", JsonCompareMode.STRICT);
+    }
+
+    //HAS-632: the contract of the dashboard and the household messages
+    @Test
+    void should_answer_the_rain() {
+        when(rainQuery.rain()).thenReturn(new RainReply(false, AT.minusHours(3), AT.minusHours(2), AT.minusHours(2),
+            new BigDecimal("3.4"), new BigDecimal("0.0"), RainIntensity.NONE, new BigDecimal("0.0"), new BigDecimal("14.2"),
+            new BigDecimal("3.4"), true, AT, false));
+
+        webTestClient.get().uri("/rain")
+            .exchange()
+            .expectStatus().isOk()
+            .expectBody().json(
+                """
+                    {
+                      "raining": false,
+                      "since": "2026-10-16T09:43:35",
+                      "lastRiseAt": "2026-10-16T10:43:35",
+                      "endedAt": "2026-10-16T10:43:35",
+                      "amount": 3.4,
+                      "rate": 0.0,
+                      "intensity": "none",
+                      "lastHour": 0.0,
+                      "last24Hours": 14.2,
+                      "today": 3.4,
+                      "sensorWet": true,
+                      "measuredAt": "2026-10-16T12:43:35",
+                      "stale": false
+                    }
+                    """, JsonCompareMode.STRICT
+            );
+    }
+
+    //not known is neither 0 nor false
+    @Test
+    void should_leave_out_what_is_not_known_of_the_rain() {
+        when(rainQuery.rain()).thenReturn(RainReply.builder().measuredAt(AT).stale(true).build());
+
+        webTestClient.get().uri("/rain")
+            .exchange()
+            .expectStatus().isOk()
+            .expectBody().json("{\"measuredAt\": \"2026-10-16T12:43:35\", \"stale\": true}", JsonCompareMode.STRICT);
     }
 
     @Test

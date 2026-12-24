@@ -4,7 +4,7 @@ The weather station of the house (epic HAS-233): a Shelly WS90 read locally thro
 gateway, its readings kept and served to the dashboard, the blinds schedules (HAS-247) and the
 overview. Since HAS-236 it takes in the readings of the station and stores them, since HAS-237 it
 reconciles with the gateway every 5 min and alerts on silence, since HAS-238 it serves the read API
-(`/current`, `/status`, `/history`) and deletes readings past the retention. Since HAS-427 (epic HAS-423) it
+(`/current`, `/status`, `/history`, since HAS-632 `/rain`) and deletes readings past the retention. Since HAS-427 (epic HAS-423) it
 reads the BleBox airSensor outside the house over HTTP.
 
 Part of the smart-home-automation-system organization — org-wide conventions, the
@@ -21,8 +21,8 @@ the service code) holds everywhere else.
   `StationWatch`, Discord channel `alerts` through `notification-service`);
   calls `database-service` (device registry) over k8s DNS (`internal.service.database`), and the
   gateway of the station through `shelly-client` (`Shelly.GetComponents`, reads only). The read API
-  (HAS-238) is routed by `api-gateway-service` as a GET allowlist of its three paths (HAS-239) - a new
-  endpoint needs a gateway release. Read by the dashboard; `/current` also by blinds, energy, gate, amx and
+  (HAS-238) is routed by `api-gateway-service` as a GET allowlist of three paths (HAS-239) - a new
+  endpoint needs a gateway release (`/rain`: HAS-633). Read by the dashboard; `/current` also by blinds, energy, gate, amx and
   heating - none of them reads `precipitation`.
 - Spring Boot 4.2.1 and `spring-boot-starter-rabbitmq` since HAS-631; the plugins of Maven by the Boot parent except tidy.
 - Uses libraries: `cholewa-commons` 2.0.0 (pool, error contract, connection names,
@@ -35,7 +35,7 @@ the service code) holds everywhere else.
   (HAS-428: `pm1`, `pm25`, `pm10`, `air_quality_level` on `weather_reading`, SMALLINT, nullable),
   `V4__air_quality_alert.sql` (HAS-429: the episodes of smog, one open at a time), `V5__air_sensor_runtime.sql`
   (HAS-437: the hours of the laser, one row per sensor), `V6__precipitation_in_millimetres.sql` (HAS-631: the stored
-  rain counter divided by 10); the next migration is V7.
+  rain counter divided by 10), `V7__rain_episode.sql` (HAS-632: the episodes of rain); the next migration is V8.
 - Integrates with hardware: the WS90 (`08:b9:5f:d1:e6:71`, registry id 55) through the Plug S Gen3
   TREADMILL (registry id 54), paired in HAS-234 - the notes, the sensor ids and how to re-pair are in
   `deployment-tools/scripts/shelly/devices.md`. Every device runs with `enable_rpc: false`, so only
@@ -234,6 +234,25 @@ the service code) holds everywhere else.
   older build starts on the migrated database and writes raw units next to the millimetres. The gauge does not measure
   snow (23-28 November 2026: nothing counted). `raining` is only the flag of a wet sensor - it is on for hours of fog
   with nothing counted; the blinds schedules read it, the amount never.
+- **The rain** (HAS-632, package `rain`) is told from the counter, never from `raining`: the flag was on for 28 h of
+  fog on 20-21 October 2026 with nothing counted. `RainPoll` (every minute, not configurable, `fixedDelay`, 50 s) ->
+  `RainWatch.check`: read back once, judge, store what changed.
+  - `RainGauge` - the rises of the last 26 h (the day of the clock change has 25). A rise dated more than 10 min after
+    the counter was last confirmed came out of a silence: an amount, never a rate (22 October: 2.4 mm after 2 h 17 min).
+    A lower counter or another station (the Bluetooth address in the registry) is a new baseline. The rows do not say
+    which station wrote them: a restart within 26 h of a replacement by one with a **higher** counter reads the step
+    between the two as rain.
+  - `RainEpisodes` - `weather.rain.*` (`RainProperties`): `start-amount` 0.2 mm (0.1-5.0) within `start-within` 15m
+    (5m-2h) opens, `over-after` 30m (10m-6h) without a rise closes, dated by the last rise. A **silent station closes
+    nothing**: the time is the one it was heard at. On the history up to 2026-12-24: 49 episodes on 20 days, 6 a day at most.
+  - What was heard is `CurrentWeather.reported` / `reportedAt` - only what the gateway said since the start. `heardAt` and
+    the restored readings are dated by the latest row, which may be one of the air quality sensor alone.
+  - Restart: `RainCounterRepository` reads the counter back in one query (rows by id, only those the station was heard
+    for, plus the last one before the range), `rain_episode.counter` says up to where the stored episode has counted;
+    nothing is judged before that. The table is written by `since` (an upsert), so a write repeated is the same row.
+  - `RainReplayTest` replays real days (`src/test/resources/rain`), with and without a restart every hour.
+  - `GET /rain`: `RainReply` and the names of `RainIntensity` are wire contract (HAS-633, 634, 638, 639). Never 0 or
+    false for what is not known. `raining` with `rate` 0 and `none` is a pause in an open episode, not a fault.
 - **The retention** (`WeatherRetention`, 03:10 house time): rows older than `weather.retention`
   (730d, `@DurationUnit(DAYS)`, 30d-3650d, `RetentionPropertiesTest`), never the latest row. The air quality
   rides the same rows (V3) - nothing of its own to delete.

@@ -123,6 +123,12 @@ weather:
     laser:
       life-hours: 8000
       warn-at-hours: 7000
+  # the episodes of rain by the counter of the gauge (HAS-632): start-amount (mm) within start-within opens one,
+  # over-after without a rise closes it. A bare number of a duration is minutes
+  rain:
+    start-amount: 0.2
+    start-within: 15m
+    over-after: 30m
   # how long the rows of weather_reading are kept, deleted every night at 03:10; a bare number is days
   retention: 730d
 
