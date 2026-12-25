@@ -113,8 +113,17 @@ Everything is non-blocking (Spring WebFlux / Reactor):
   up. A sensor of unknown state, or one heating-service does not list, is named with `(?)` - never taken for closed. A
   read that fails is repeated for 30 s at most, then the rain is told without the windows. A start is told only while its
   rain goes on, an end only when its start was told and it is less than 24 h old. `weather.rain.notifications.enabled`
-  (`true`) switches both off. A task of its own every 30 s: neither a slow heating-service nor a broker that is away
+  (`true`) switches both off, and the openings below too. A task of its own every 30 s: neither a slow heating-service nor a broker that is away
   holds up the readings or the judgement of the rain; what could not be sent is tried again.
+- **A watched window or door open while it rains is told** (HAS-639) as `room opening open rain`, to the same
+  administrators, once per opening and episode. While a rain whose start was told goes on, `heating-service` is asked
+  every minute (a task of its own): an opening opened since, one named with `(?)` at the start that turns out to be open,
+  or any that is open when the start could not read them. One the start named as open is not told again, nor is one closed
+  and opened anew in the same rain. A state that is not known says nothing; a read that fails is made again with the next
+  pass. What was told is stored, so a restart repeats nothing.
+- **What differs from the Shelly scenes this replaces** (`RAIN ALERT ...`, disabled in the Shelly cloud with HAS-639): they
+  warned from a **forecast**, often before the rain. This service tells once **it rains** - 0.2 mm counted by the gauge -
+  so a window open at the start gets wet before anybody is told, and a rain that was forecast and never came tells nothing.
 - **The watch over the station** (HAS-237), after every refresh: no reading from the station for
   `weather.monitor.silent-after` (default 30 min, 10 min - 24 h) is an **alert** (level `error`),
   repeated as a **reminder** (`warn`) every `weather.monitor.reminder-interval` (default 1 h,
@@ -254,6 +263,9 @@ except for `precipitation`, which the service converts):
 - `V8__rain_episode_told.sql` (HAS-638) - `rain_episode.started_told_at` and `over_told_at`: when the start and the end
   were told, set once the broker confirmed the message; empty for the episodes stored before, which are never told. 0.10.0
   runs on the migrated table.
+- `V9__rain_openings_told.sql` (HAS-639) - `rain_episode.openings_told`: the sensors (registry ids) of the openings told as
+  open in the episode, by its start or since. `NULL` for an episode whose start was not told or was told by 0.11.0 - no
+  opening is told in that one. 0.11.0 runs on the migrated table.
 - `V2__station_alert.sql` - `station_alert`: the alerts of the watch that are open now, one row per
   watch (`STATION`, `GATEWAY`, `AIR_SENSOR` since HAS-429 - the id of the air quality sensor then) with the id of the station in the registry, since when and when the
   household was last told (`timestamptz`); removed when it is over. An alert about a station the

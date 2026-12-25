@@ -57,7 +57,7 @@ class RainNotifierTest {
         clock.now = START.plusSeconds(60);
         when(weatherStation.station()).thenReturn(Optional.of(
             new Station(55, "Weather station", "08:b9:5f:d1:e6:71", 54, "shellyplugsg3-28372f2f0460", "localhost")));
-        when(openings.read()).thenReturn(Mono.just(new OpenOpenings(true, List.of())));
+        when(openings.read()).thenReturn(Mono.just(new OpenOpenings(true, List.of(), List.of())));
         when(publisher.publishHousehold(anyString())).thenAnswer(invocation -> Mono.fromRunnable(() -> {
             if (brokerAway) {
                 throw new IllegalStateException("no broker");
@@ -66,8 +66,9 @@ class RainNotifierTest {
         }));
         when(repository.findToTell(any(), any())).thenAnswer(invocation ->
             Flux.fromIterable(toTell(invocation.getArgument(0), invocation.getArgument(1))));
-        when(repository.markStartedTold(anyLong(), any())).thenAnswer(invocation ->
-            mark(invocation.getArgument(0), row -> row.toBuilder().startedToldAt(invocation.getArgument(1)).build()));
+        when(repository.markStartedTold(anyLong(), any(), any())).thenAnswer(invocation ->
+            mark(invocation.getArgument(0), row -> row.toBuilder().startedToldAt(invocation.getArgument(1))
+                .openingsTold(List.of(invocation.<Long[]>getArgument(2))).build()));
         when(repository.markOverTold(anyLong(), any())).thenAnswer(invocation ->
             mark(invocation.getArgument(0), row -> row.toBuilder().overToldAt(invocation.getArgument(1)).build()));
     }
@@ -76,7 +77,7 @@ class RainNotifierTest {
     void should_tell_the_start_once_with_the_open_openings() {
         rows.put(1L, open(1, START));
         when(openings.read()).thenReturn(Mono.just(
-            new OpenOpenings(true, List.of("Bedroom window main: bedroom", "Livia roof window: livia (?)"))));
+            new OpenOpenings(true, List.of("Bedroom window main: bedroom", "Livia roof window: livia (?)"), List.of(57L))));
 
         pass();
         pass();
@@ -85,6 +86,8 @@ class RainNotifierTest {
             + "\"occurredAt\":\"2026-12-24T13:05:27\",\"reminder\":0,"
             + "\"devices\":[\"Bedroom window main: bedroom\",\"Livia roof window: livia (?)\"],\"openingsKnown\":true}");
         assertThat(rows.get(1L).startedToldAt()).isEqualTo(clock.now);
+        //the one named with (?) is not among them: it is told once it is known to be open (HAS-639)
+        assertThat(rows.get(1L).openingsTold()).containsExactly(57L);
         assertValid();
     }
 
@@ -99,6 +102,7 @@ class RainNotifierTest {
 
         assertThat(published.getFirst()).contains("\"openingsKnown\":true").doesNotContain("devices");
         assertThat(published.getLast()).contains("\"openingsKnown\":false").doesNotContain("devices");
+        assertThat(rows.get(1L).openingsTold()).isEmpty();
         assertValid();
     }
 

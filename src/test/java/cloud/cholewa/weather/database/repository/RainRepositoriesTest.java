@@ -18,6 +18,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 import java.math.BigDecimal;
@@ -29,7 +30,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 //On the tables the migrations create, in a PostgreSQL in Docker (Testcontainers), as AirQualityAlertRepositoryTest:
-//the upsert of an episode (V7), what there is to tell of it (V8) and the counter read back from weather_reading. Without a Docker the test fails
+//the upsert of an episode (V7), what there is to tell of it (V8, V9) and the counter read back from weather_reading. Without a Docker the test fails
 @DataR2dbcTest
 @Testcontainers
 @ActiveProfiles("test")
@@ -110,13 +111,14 @@ class RainRepositoriesTest {
     void should_keep_the_marks_of_what_was_told_when_the_episode_goes_on() {
         store(episode(SINCE));
         final RainEpisodeEntity open = toTell(SINCE.minusSeconds(1), SINCE).getFirst();
-        rainEpisodeRepository.markStartedTold(open.id(), SINCE.plusSeconds(60)).as(StepVerifier::create).expectNext(1L).verifyComplete();
+        rainEpisodeRepository.markStartedTold(open.id(), SINCE.plusSeconds(60), new Long[]{57L}).as(StepVerifier::create).expectNext(1L).verifyComplete();
         assertThat(toTell(SINCE.minusSeconds(1), SINCE)).isEmpty();
 
         store(episode(SINCE).toBuilder().lastRiseAt(SINCE.plusSeconds(600)).endedAt(SINCE.plusSeconds(600)).build());
 
         final RainEpisodeEntity ended = toTell(SINCE, SINCE).getFirst();
         assertThat(ended.startedToldAt()).isEqualTo(SINCE.plusSeconds(60));
+        assertThat(ended.openingsTold()).containsExactly(57L);
         rainEpisodeRepository.markOverTold(ended.id(), SINCE.plusSeconds(2400)).as(StepVerifier::create).expectNext(1L).verifyComplete();
         assertThat(toTell(SINCE, SINCE)).isEmpty();
     }
@@ -137,12 +139,55 @@ class RainRepositoriesTest {
     void should_find_the_oldest_first() {
         store(episode(SINCE).toBuilder().endedAt(SINCE).build());
         final long id = found(rainEpisodeRepository.findAll()).getFirst().id();
-        rainEpisodeRepository.markStartedTold(id, SINCE).as(StepVerifier::create).expectNext(1L).verifyComplete();
+        rainEpisodeRepository.markStartedTold(id, SINCE, new Long[0]).as(StepVerifier::create).expectNext(1L).verifyComplete();
         store(episode(SINCE.plusSeconds(7200)));
 
         assertThat(toTell(SINCE, SINCE.minusSeconds(1))).extracting(RainEpisodeEntity::since)
             .containsExactly(SINCE, SINCE.plusSeconds(7200));
         assertThat(toTell(SINCE, SINCE)).extracting(RainEpisodeEntity::since).containsExactly(SINCE.plusSeconds(7200));
+    }
+
+    //HAS-639: the openings of a rain from its told start on, each once
+    @Test
+    void should_keep_the_openings_told_in_a_rain_that_goes_on() {
+        store(episode(SINCE));
+        final long id = found(rainEpisodeRepository.findAll()).getFirst().id();
+        assertThat(raining(SINCE.minusSeconds(1))).isEmpty();
+
+        marked(rainEpisodeRepository.markStartedTold(id, SINCE.plusSeconds(60), new Long[0]), 1);
+        assertThat(raining(SINCE.minusSeconds(1))).singleElement().satisfies(found -> assertThat(found.openingsTold()).isEmpty());
+
+        marked(rainEpisodeRepository.markOpeningTold(id, 57), 1);
+        marked(rainEpisodeRepository.markOpeningTold(id, 67), 1);
+        marked(rainEpisodeRepository.markOpeningTold(id, 57), 0);
+        //the mark of the start repeated after a lost answer
+        marked(rainEpisodeRepository.markStartedTold(id, SINCE.plusSeconds(90), new Long[]{56L}), 0);
+
+        assertThat(raining(SINCE.minusSeconds(1))).singleElement()
+            .satisfies(found -> assertThat(found.openingsTold()).containsExactly(57L, 67L));
+        assertThat(raining(SINCE)).isEmpty();
+        store(episode(SINCE).toBuilder().endedAt(SINCE).build());
+        assertThat(raining(SINCE.minusSeconds(1))).isEmpty();
+    }
+
+    //its start was told by 0.11.0, which did not keep the openings it named
+    @Test
+    void should_not_find_a_rain_whose_openings_are_not_known() {
+        store(episode(SINCE));
+        rainEpisodeRepository.findFirstByOrderBySinceDesc()
+            .map(row -> row.toBuilder().startedToldAt(SINCE).build())
+            .flatMap(rainEpisodeRepository::save)
+            .as(StepVerifier::create).expectNextCount(1).verifyComplete();
+
+        assertThat(raining(SINCE.minusSeconds(1))).isEmpty();
+    }
+
+    private List<RainEpisodeEntity> raining(final Instant risenAfter) {
+        return found(rainEpisodeRepository.findRaining(risenAfter).flux());
+    }
+
+    private static void marked(final Mono<Long> mark, final long rows) {
+        mark.as(StepVerifier::create).expectNext(rows).verifyComplete();
     }
 
     private List<RainEpisodeEntity> toTell(final Instant risenAfter, final Instant endedAfter) {
