@@ -36,6 +36,39 @@ class RainPropertiesTest {
             });
     }
 
+    //HAS-638: the nine openings of the Shelly rain scenes, by their registry id
+    @Test
+    void should_tell_the_rain_with_the_watched_openings() {
+        contextRunner
+            .withPropertyValues("spring.profiles.active=home")
+            .run(context -> {
+                final RainProperties properties = context.getBean(RainProperties.class);
+
+                assertThat(properties.notifications().enabled()).isTrue();
+                assertThat(properties.openings().sensors()).containsExactly(56L, 57L, 58L, 59L, 60L, 61L, 64L, 67L, 68L);
+            });
+    }
+
+    //a local run works on the production database: it would mark the rain as told and the pod would tell nobody
+    @Test
+    void should_not_tell_the_rain_from_a_workstation() {
+        contextRunner
+            .withPropertyValues("spring.profiles.active=home,local")
+            .run(context -> {
+                final RainProperties properties = context.getBean(RainProperties.class);
+
+                assertThat(properties.notifications().enabled()).isFalse();
+                assertThat(properties.openings().sensors()).hasSize(9);
+            });
+    }
+
+    @Test
+    void should_switch_the_notifications_off() {
+        contextRunner
+            .withPropertyValues("spring.profiles.active=home", "weather.rain.notifications.enabled=false")
+            .run(context -> assertThat(context.getBean(RainProperties.class).notifications().enabled()).isFalse());
+    }
+
     //without the unit a bare number would bind as milliseconds
     @Test
     void should_read_a_bare_number_as_minutes() {
@@ -56,7 +89,9 @@ class RainPropertiesTest {
         "weather.rain.start-within=4m",
         "weather.rain.start-within=121",
         "weather.rain.over-after=9m",
-        "weather.rain.over-after=361"
+        "weather.rain.over-after=361",
+        "weather.rain.openings.sensors=",
+        "weather.rain.openings.sensors=56,0"
     })
     void should_refuse_a_value_out_of_its_bounds(final String property) {
         contextRunner

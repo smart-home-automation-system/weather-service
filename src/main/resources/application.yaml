@@ -129,6 +129,22 @@ weather:
     start-amount: 0.2
     start-within: 15m
     over-after: 30m
+    # the start and the end of a rain told in the household category (HAS-638); notification-service sends them to the
+    # administrators alone
+    notifications:
+      enabled: true
+    # the opening sensors named when the rain starts, by their id in the device registry
+    openings:
+      sensors:
+        - 56 # Bedroom door
+        - 57 # Bedroom window main
+        - 58 # Bedroom window second
+        - 59 # Wardrobe roof window front
+        - 60 # Wardrobe roof window rear
+        - 61 # Livia roof window
+        - 64 # Bathroom up roof window
+        - 67 # Cinema window left
+        - 68 # Cinema window right
   # how long the rows of weather_reading are kept, deleted every night at 03:10; a bare number is days
   retention: 730d
 
@@ -139,6 +155,11 @@ internal:
     # the device registry: the weather station and the gateway that hears it
     database:
       url: http://database-service:6200
+      connect-timeout: 3s
+      response-timeout: 5s
+    # the opening sensors of the rooms, asked when the rain starts (HAS-638)
+    heating:
+      url: http://heating-service:6200
       connect-timeout: 3s
       response-timeout: 5s
 
@@ -190,6 +211,15 @@ internal:
   service:
     database:
       url: http://localhost:6005
+    heating:
+      url: http://localhost:6002
+
+# a run on a workstation works on the production database: it would publish to dev and mark the rain as told, and the
+# pod would then tell nobody. A rehearsal on a throwaway database switches it on
+weather:
+  rain:
+    notifications:
+      enabled: false
 
 ---
 
@@ -223,6 +253,8 @@ notification:
 internal:
   service:
     database:
+      url: http://localhost:1
+    heating:
       url: http://localhost:1
 
 logbook:

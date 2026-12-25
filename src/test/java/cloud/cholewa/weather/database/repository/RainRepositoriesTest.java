@@ -17,16 +17,19 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import reactor.core.publisher.Flux;
 import reactor.test.StepVerifier;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 //On the tables the migrations create, in a PostgreSQL in Docker (Testcontainers), as AirQualityAlertRepositoryTest:
-//the upsert of an episode (V7) and the counter read back from weather_reading. Without a Docker the test fails
+//the upsert of an episode (V7), what there is to tell of it (V8) and the counter read back from weather_reading. Without a Docker the test fails
 @DataR2dbcTest
 @Testcontainers
 @ActiveProfiles("test")
@@ -100,6 +103,56 @@ class RainRepositoriesTest {
 
         rainEpisodeRepository.store(episode(SINCE.plusSeconds(7200))).as(StepVerifier::create)
             .verifyError(DataIntegrityViolationException.class);
+    }
+
+    //what is told is marked beside the episode: a later store of it keeps the marks
+    @Test
+    void should_keep_the_marks_of_what_was_told_when_the_episode_goes_on() {
+        store(episode(SINCE));
+        final RainEpisodeEntity open = toTell(SINCE.minusSeconds(1), SINCE).getFirst();
+        rainEpisodeRepository.markStartedTold(open.id(), SINCE.plusSeconds(60)).as(StepVerifier::create).expectNext(1L).verifyComplete();
+        assertThat(toTell(SINCE.minusSeconds(1), SINCE)).isEmpty();
+
+        store(episode(SINCE).toBuilder().lastRiseAt(SINCE.plusSeconds(600)).endedAt(SINCE.plusSeconds(600)).build());
+
+        final RainEpisodeEntity ended = toTell(SINCE, SINCE).getFirst();
+        assertThat(ended.startedToldAt()).isEqualTo(SINCE.plusSeconds(60));
+        rainEpisodeRepository.markOverTold(ended.id(), SINCE.plusSeconds(2400)).as(StepVerifier::create).expectNext(1L).verifyComplete();
+        assertThat(toTell(SINCE, SINCE)).isEmpty();
+    }
+
+    //an episode of before V8 has no marks: once over it is never told, and neither is an open one nothing fell in lately
+    @Test
+    void should_not_find_an_episode_nobody_was_told_of_in_time() {
+        store(episode(SINCE).toBuilder().endedAt(SINCE).build());
+        store(episode(SINCE.plusSeconds(7200)));
+
+        assertThat(toTell(SINCE.plusSeconds(7200), SINCE.minusSeconds(1))).isEmpty();
+        assertThat(toTell(SINCE.plusSeconds(7199), SINCE.minusSeconds(1))).singleElement()
+            .satisfies(found -> assertThat(found.isOpen()).isTrue());
+    }
+
+    //the end of the last rain comes before the start of the next one; an old end is left untold
+    @Test
+    void should_find_the_oldest_first() {
+        store(episode(SINCE).toBuilder().endedAt(SINCE).build());
+        final long id = found(rainEpisodeRepository.findAll()).getFirst().id();
+        rainEpisodeRepository.markStartedTold(id, SINCE).as(StepVerifier::create).expectNext(1L).verifyComplete();
+        store(episode(SINCE.plusSeconds(7200)));
+
+        assertThat(toTell(SINCE, SINCE.minusSeconds(1))).extracting(RainEpisodeEntity::since)
+            .containsExactly(SINCE, SINCE.plusSeconds(7200));
+        assertThat(toTell(SINCE, SINCE)).extracting(RainEpisodeEntity::since).containsExactly(SINCE.plusSeconds(7200));
+    }
+
+    private List<RainEpisodeEntity> toTell(final Instant risenAfter, final Instant endedAfter) {
+        return found(rainEpisodeRepository.findToTell(risenAfter, endedAfter));
+    }
+
+    private static List<RainEpisodeEntity> found(final Flux<RainEpisodeEntity> episodes) {
+        final List<RainEpisodeEntity> found = new ArrayList<>();
+        episodes.doOnNext(found::add).then().as(StepVerifier::create).verifyComplete();
+        return found;
     }
 
     //the row before the range is what the first rise in it is counted from
