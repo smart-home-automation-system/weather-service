@@ -106,6 +106,15 @@ Everything is non-blocking (Spring WebFlux / Reactor):
   without the gauge counts as an amount, never as a rate; a counter lower than before (a reset, a new battery) is a new
   baseline and one WARN. The rises of the last day and the last episode are read back at the start, so a restart goes on
   with a rain. Snow is not counted.
+- **The start and the end of a rain are told** (HAS-638), each once, as `rain started` and `rain over` of
+  smart-home-sdk in the `household` category; notification-service sends them to the administrators alone, never by SMS.
+  The start names the watched windows and doors that are not closed: when it is told, `heating-service` is asked for its
+  rooms (`GET /home/heating/rooms`) and the opening sensors of `weather.rain.openings.sensors` (registry ids) are looked
+  up. A sensor of unknown state, or one heating-service does not list, is named with `(?)` - never taken for closed. A
+  read that fails is repeated for 30 s at most, then the rain is told without the windows. A start is told only while its
+  rain goes on, an end only when its start was told and it is less than 24 h old. `weather.rain.notifications.enabled`
+  (`true`) switches both off. A task of its own every 30 s: neither a slow heating-service nor a broker that is away
+  holds up the readings or the judgement of the rain; what could not be sent is tried again.
 - **The watch over the station** (HAS-237), after every refresh: no reading from the station for
   `weather.monitor.silent-after` (default 30 min, 10 min - 24 h) is an **alert** (level `error`),
   repeated as a **reminder** (`warn`) every `weather.monitor.reminder-interval` (default 1 h,
@@ -132,20 +141,21 @@ Everything is non-blocking (Spring WebFlux / Reactor):
   consumes nor publishes. In the `home` profile both variables are mandatory — without one
   the service does not start (`cholewa.required-properties` of `cholewa-commons`), and says
   which one to set.
-- `database-service` is called on its local port 6005; a local run reads the real gateway named in
+- `database-service` is called on its local port 6005 and `heating-service` on 6002; a local run reads the real gateway named in
   the registry (`Shelly.GetComponents`, reads only).
 - The database connection properties (`database-host`, `database-port`, `database-name`,
   `database-user`, `database-password`) are bound to the `database.*` prefix that
   `cholewa-commons` consumes; Flyway derives its JDBC URL from them (`--flyway-url=...`
   overrides it). Only `database.pool.max-size: 2` is pinned here, this service's share of the
   47 backend connections of the managed database. **With the real values a local run writes to the
-  production database** - rehearse on a throwaway PostgreSQL instead (CLAUDE.md).
+  production database** - rehearse on a throwaway PostgreSQL instead (CLAUDE.md). That is why the rain is not told from
+  a local run (`weather.rain.notifications.enabled` is `false` in `local`): it would mark the episode as told.
 
 # API
 
 Base path `/home/weather` (`spring.webflux.base-path`), reads only, routed by
-`api-gateway-service` as an allowlist of paths (HAS-239) - `/rain` comes with HAS-633. Every date-time is house time
-without an offset.
+`api-gateway-service` as an allowlist of paths (HAS-239, `/rain` with HAS-633) - a new one needs a release of the
+gateway. Every date-time is house time without an offset.
 
 | Method | Path | What |
 |---|---|---|
@@ -241,6 +251,9 @@ except for `precipitation`, which the service converts):
   (mm), `peak_rate` (mm/h) and `counter`, the total of the gauge at the last rise - where the count goes on after a
   restart. One open at a time (a partial unique index), written on a change, at most once a minute; kept as history
   (`timestamptz`).
+- `V8__rain_episode_told.sql` (HAS-638) - `rain_episode.started_told_at` and `over_told_at`: when the start and the end
+  were told, set once the broker confirmed the message; empty for the episodes stored before, which are never told. 0.10.0
+  runs on the migrated table.
 - `V2__station_alert.sql` - `station_alert`: the alerts of the watch that are open now, one row per
   watch (`STATION`, `GATEWAY`, `AIR_SENSOR` since HAS-429 - the id of the air quality sensor then) with the id of the station in the registry, since when and when the
   household was last told (`timestamptz`); removed when it is over. An alert about a station the

@@ -14,12 +14,14 @@ import java.time.temporal.ChronoUnit;
 
 /**
  * The services this one calls inside the cluster, over k8s DNS.<br>
- * {@code database} - database-service, the device registry: which gateway hears the station.
+ * {@code database} - database-service, the device registry: which gateway hears the station.<br>
+ * {@code heating} - heating-service, the opening sensors of the rooms: which windows are open when the rain starts.
  */
 @Validated
 @ConfigurationProperties(prefix = "internal.service")
 public record InternalServiceProperties(
-    @NotNull @Valid Endpoint database
+    @NotNull @Valid Endpoint database,
+    @NotNull @Valid Endpoint heating
 ) {
 
     /**

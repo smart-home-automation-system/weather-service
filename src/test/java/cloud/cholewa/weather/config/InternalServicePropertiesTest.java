@@ -31,6 +31,8 @@ class InternalServicePropertiesTest {
                 final InternalServiceProperties properties = context.getBean(InternalServiceProperties.class);
 
                 assertThat(properties.database().url()).isEqualTo("http://database-service:6200");
+                assertThat(properties.heating().url()).isEqualTo("http://heating-service:6200");
+                assertThat(properties.heating().responseTimeout()).isEqualTo(Duration.ofSeconds(5));
                 assertThat(properties.database().connectTimeout()).isEqualTo(Duration.ofSeconds(3));
                 assertThat(properties.database().responseTimeout()).isEqualTo(Duration.ofSeconds(5));
             });
@@ -44,6 +46,7 @@ class InternalServicePropertiesTest {
                 final InternalServiceProperties properties = context.getBean(InternalServiceProperties.class);
 
                 assertThat(properties.database().url()).isEqualTo("http://localhost:6005");
+                assertThat(properties.heating().url()).isEqualTo("http://localhost:6002");
                 //the timeouts of the shared document stay
                 assertThat(properties.database().responseTimeout()).isEqualTo(Duration.ofSeconds(5));
             });
@@ -58,6 +61,7 @@ class InternalServicePropertiesTest {
                 final InternalServiceProperties properties = context.getBean(InternalServiceProperties.class);
 
                 assertThat(properties.database().url()).isEqualTo("http://localhost:1");
+                assertThat(properties.heating().url()).isEqualTo("http://localhost:1");
             });
     }
 
@@ -93,7 +97,7 @@ class InternalServicePropertiesTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"internal.service.database.url=", "internal.service.database.url=  "})
+    @ValueSource(strings = {"internal.service.database.url=", "internal.service.database.url=  ", "internal.service.heating.url="})
     void should_not_start_without_the_address_of_a_service(final String url) {
         contextRunner
             .withPropertyValues("spring.profiles.active=home", url)

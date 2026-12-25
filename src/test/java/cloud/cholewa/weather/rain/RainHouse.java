@@ -36,7 +36,8 @@ class RainHouse {
 
     static final ZoneId ZONE = ZoneId.of("Europe/Warsaw");
     static final RainProperties PROPERTIES =
-        new RainProperties(new BigDecimal("0.2"), Duration.ofMinutes(15), Duration.ofMinutes(30));
+        new RainProperties(new BigDecimal("0.2"), Duration.ofMinutes(15), Duration.ofMinutes(30),
+            new RainProperties.Notifications(true), new RainProperties.Openings(List.of(56L, 57L, 67L)));
 
     final HouseClock clock = new HouseClock();
     final List<CounterRow> rows = new ArrayList<>();

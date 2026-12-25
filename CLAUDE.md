@@ -19,15 +19,16 @@ the service code) holds everywhere else.
 - Talks to: RabbitMQ — consumes `device.prod.weather` on `/device` (user `device`), publishes
   notifications to `/notification` (user `notification`, a second connection - the alerts of
   `StationWatch`, Discord channel `alerts` through `notification-service`);
-  calls `database-service` (device registry) over k8s DNS (`internal.service.database`), and the
-  gateway of the station through `shelly-client` (`Shelly.GetComponents`, reads only). The read API
-  (HAS-238) is routed by `api-gateway-service` as a GET allowlist of three paths (HAS-239) - a new
-  endpoint needs a gateway release (`/rain`: HAS-633). Read by the dashboard; `/current` also by blinds, energy, gate, amx and
+  calls `database-service` (device registry) over k8s DNS (`internal.service.database`), `heating-service`
+  (`internal.service.heating`, the opening sensors when a rain starts, HAS-638 - it reads `/current` of this service, and
+  neither needs the other to start), and the gateway of the station through `shelly-client` (`Shelly.GetComponents`, reads only). The read API
+  (HAS-238) is routed by `api-gateway-service` as a GET allowlist of four paths (HAS-239, HAS-633) - a new
+  endpoint needs a gateway release. Read by the dashboard; `/current` also by blinds, energy, gate, amx and
   heating - none of them reads `precipitation`.
 - Spring Boot 4.2.1 and `spring-boot-starter-rabbitmq` since HAS-631; the plugins of Maven by the Boot parent except tidy.
 - Uses libraries: `cholewa-commons` 2.0.0 (pool, error contract, connection names,
   `NotificationPublisher`, the required properties, Logbook in the reactive chain, the scheduler pool and
-  `ScheduledPass`), `smart-home-sdk` 1.32.0 (`DeviceKind.AIR_QUALITY_SENSOR`, `BleboxBinding`, the smog events), `shelly-client`
+  `ScheduledPass`), `smart-home-sdk` 1.33.0 (`DeviceKind.AIR_QUALITY_SENSOR`, `BleboxBinding`, the smog and the rain events), `shelly-client`
   2.9.0 (the decoder, `dynamicComponents` - added to the library for this service in HAS-236).
 - Database: own database `home-automation-weather`, pool `database.pool.max-size: 2` (its share of the
   47 connections, the split is in `organization.md`), pinned by
@@ -35,7 +36,8 @@ the service code) holds everywhere else.
   (HAS-428: `pm1`, `pm25`, `pm10`, `air_quality_level` on `weather_reading`, SMALLINT, nullable),
   `V4__air_quality_alert.sql` (HAS-429: the episodes of smog, one open at a time), `V5__air_sensor_runtime.sql`
   (HAS-437: the hours of the laser, one row per sensor), `V6__precipitation_in_millimetres.sql` (HAS-631: the stored
-  rain counter divided by 10), `V7__rain_episode.sql` (HAS-632: the episodes of rain); the next migration is V8.
+  rain counter divided by 10), `V7__rain_episode.sql` (HAS-632: the episodes of rain),
+  `V8__rain_episode_told.sql` (HAS-638: when the start and the end of an episode were told); the next migration is V9.
 - Integrates with hardware: the WS90 (`08:b9:5f:d1:e6:71`, registry id 55) through the Plug S Gen3
   TREADMILL (registry id 54), paired in HAS-234 - the notes, the sensor ids and how to re-pair are in
   `deployment-tools/scripts/shelly/devices.md`. Every device runs with `enable_rpc: false`, so only
@@ -253,6 +255,25 @@ the service code) holds everywhere else.
   - `RainReplayTest` replays real days (`src/test/resources/rain`), with and without a restart every hour.
   - `GET /rain`: `RainReply` and the names of `RainIntensity` are wire contract (HAS-633, 634, 638, 639). Never 0 or
     false for what is not known. `raining` with `rate` 0 and `none` is a pause in an open episode, not a fault.
+- **The rain told** (HAS-638): `RainNotificationPoll` (`fixedDelay` PT30S, not configurable, bounded at 2 min) ->
+  `RainNotifier.check`. A task of its own, never the end of `RainPoll`: the start waits up to 30 s for heating-service.
+  - It works from the rows of `rain_episode` alone (`findToTell`), not from `RainWatch`: a start while `last_rise_at` is
+    within `over-after` (a silent station or an episode left open by a restart is not "it started"), an end only when
+    `started_told_at` is set and it is less than 24 h old (the message names the hour alone). **That is why the rows
+    from before V8 are never told** - no backfill, their marks stay empty.
+  - The oldest first and nothing past one that failed: on a phone `rain over` replaces `rain started` (one tag per
+    station), so an end told late would replace the start of the next rain.
+  - Notification first, mark after. `markStartedTold` / `markOverTold` write the marks by themselves; the upsert of
+    `RainWatch` never touches them, and the entity in its memory does not follow them. A mark that failed is held in
+    `unmarked` and written before anything else is told, so a database that is away repeats no message; only a pod that
+    dies between the two does.
+  - `RainOpenings` - `weather.rain.openings.sensors` against `GET /home/heating/rooms` (`HeatingClient`, package
+    `opening`): an item is `<registry name>: <room>`, `(?)` after it for anything but open or closed, 50 characters at
+    most (the name gives way). A watched sensor heating-service does not list is `Opening sensor <id> (?)` and a WARN;
+    none of them listed is a failed read. Never the BLU gateways - one of them holds a stale "open" of sensor 58.
+  - Off in the `local` document: a local run publishes to `dev` but marks the row of the production database, and the
+    pod would tell nobody. A rehearsal on a throwaway database switches it on.
+  - **Deploy order**: notification-service >= 0.22.1 and heating-service >= 1.26.0 run first.
 - **The retention** (`WeatherRetention`, 03:10 house time): rows older than `weather.retention`
   (730d, `@DurationUnit(DAYS)`, 30d-3650d, `RetentionPropertiesTest`), never the latest row. The air quality
   rides the same rows (V3) - nothing of its own to delete.
