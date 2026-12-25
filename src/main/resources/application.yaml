@@ -129,11 +129,11 @@ weather:
     start-amount: 0.2
     start-within: 15m
     over-after: 30m
-    # the start and the end of a rain told in the household category (HAS-638); notification-service sends them to the
-    # administrators alone
+    # the start and the end of a rain (HAS-638) and a watched opening open while it rains (HAS-639), told in the household
+    # category; notification-service sends them to the administrators alone
     notifications:
       enabled: true
-    # the opening sensors named when the rain starts, by their id in the device registry
+    # the opening sensors named when the rain starts and watched while it goes on, by their id in the device registry
     openings:
       sensors:
         - 56 # Bedroom door
@@ -157,7 +157,7 @@ internal:
       url: http://database-service:6200
       connect-timeout: 3s
       response-timeout: 5s
-    # the opening sensors of the rooms, asked when the rain starts (HAS-638)
+    # the opening sensors of the rooms, asked when the rain starts (HAS-638) and every minute while it goes on (HAS-639)
     heating:
       url: http://heating-service:6200
       connect-timeout: 3s

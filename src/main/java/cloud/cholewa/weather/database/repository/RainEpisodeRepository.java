@@ -48,9 +48,27 @@ public interface RainEpisodeRepository extends R2dbcRepository<RainEpisodeEntity
         """)
     Flux<RainEpisodeEntity> findToTell(Instant risenAfter, Instant endedAfter);
 
+    //the rain that goes on and whose start was told together with its openings (V9); one episode is open at a time
+    @Query("""
+        SELECT *
+        FROM rain_episode
+        WHERE ended_at IS NULL AND openings_told IS NOT NULL AND last_rise_at > :risenAfter
+        """)
+    Mono<RainEpisodeEntity> findRaining(Instant risenAfter);
+
+    //once: repeated after a lost answer it must not take back the openings told since. An array, because a collection
+    //would be bound as a list of parameters
     @Modifying
-    @Query("UPDATE rain_episode SET started_told_at = :at WHERE id = :id")
-    Mono<Long> markStartedTold(long id, Instant at);
+    @Query("UPDATE rain_episode SET started_told_at = :at, openings_told = :open WHERE id = :id AND started_told_at IS NULL")
+    Mono<Long> markStartedTold(long id, Instant at, Long[] open);
+
+    @Modifying
+    @Query("""
+        UPDATE rain_episode
+        SET openings_told = array_append(openings_told, :sensor)
+        WHERE id = :id AND :sensor <> ALL (openings_told)
+        """)
+    Mono<Long> markOpeningTold(long id, long sensor);
 
     @Modifying
     @Query("UPDATE rain_episode SET over_told_at = :at WHERE id = :id")

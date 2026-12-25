@@ -24,9 +24,10 @@ import java.util.List;
  * (0.1) would take the dew or a shaken mast for rain.<br>
  * {@code startWithin} - the time those mm have to come within.<br>
  * {@code overAfter} - how long nothing may rise before the episode is over.<br>
- * {@code notifications.enabled} - whether the start and the end of the rain are told (HAS-638).<br>
+ * {@code notifications.enabled} - whether the start and the end of the rain (HAS-638) and the openings open in it
+ * (HAS-639) are told.<br>
  * {@code openings.sensors} - the registry ids of the opening sensors whose windows and doors are named when the rain
- * starts; 20 is what one message takes.<br>
+ * starts and told when open while it goes on; 20 is what one message takes.<br>
  * A bare number of a duration is minutes: without the unit it would bind as milliseconds, and every rise would
  * be an episode of its own.
  */

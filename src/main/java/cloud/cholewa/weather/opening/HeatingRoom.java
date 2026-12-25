@@ -32,8 +32,10 @@ public record HeatingRoom(String name, Window window) {
         }
     }
 
-    //never null
+    //never null; one without an id is nobody's
     public List<Opening> openings() {
-        return window == null || window.openings() == null ? List.of() : window.openings();
+        return window == null || window.openings() == null
+            ? List.of()
+            : window.openings().stream().filter(opening -> opening.deviceId() != null).toList();
     }
 }

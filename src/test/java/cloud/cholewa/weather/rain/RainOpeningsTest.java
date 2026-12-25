@@ -33,6 +33,29 @@ class RainOpeningsTest {
         assertRead(true, "Bedroom window main: bedroom", "Cinema window left: cinema");
     }
 
+    //only the ones open for certain count as told: one named with (?) is told once it is known to be open (HAS-639)
+    @Test
+    void should_tell_the_open_openings_apart_from_the_unknown_ones() {
+        roomsAre(room("bedroom", opening(56, "Bedroom door", "unknown"), opening(57, "Bedroom window main", "open")));
+
+        sut.read().as(StepVerifier::create)
+            .assertNext(read -> assertThat(read.open()).containsExactly(57L))
+            .verifyComplete();
+    }
+
+    //while it rains: asked once, an answer that says nothing of the windows is no answer - never "none is open"
+    @Test
+    void should_find_the_open_openings_only_in_an_answer_that_lists_them() {
+        roomsAre(room("bedroom", opening(56, "Bedroom door", "closed")));
+        sut.findOpen().as(StepVerifier::create).expectNext(List.of()).verifyComplete();
+
+        roomsAre(room("entrance", opening(65, "Entrance door", "open")));
+        sut.findOpen().as(StepVerifier::create).verifyComplete();
+
+        when(heatingClient.getRooms()).thenReturn(Mono.error(new HeatingCallException("heating-service answered 503")));
+        sut.findOpen().as(StepVerifier::create).verifyComplete();
+    }
+
     @Test
     void should_name_nothing_when_all_are_closed() {
         roomsAre(
@@ -62,6 +85,14 @@ class RainOpeningsTest {
         assertRead(true, "Opening sensor 57: bedroom", "Opening sensor 67 (?)");
     }
 
+    @Test
+    void should_leave_out_an_opening_without_an_id() {
+        roomsAre(room("bedroom", new Opening(null, "Bedroom door", "open"), opening(56, "Bedroom door", "closed"),
+            opening(57, "Bedroom window main", "open"), opening(67, "Cinema window left", "closed")));
+
+        assertRead(true, "Bedroom window main: bedroom");
+    }
+
     //the name gives way, never the room or the mark: the SDK takes 50 characters
     @Test
     void should_shorten_a_name_too_long_for_the_message() {
@@ -83,7 +114,7 @@ class RainOpeningsTest {
             .expectSubscription()
             .expectNoEvent(RainOpenings.RETRY_AFTER.multipliedBy(2).minusSeconds(1))
             .thenAwait(Duration.ofSeconds(1))
-            .expectNext(new OpenOpenings(true, List.of()))
+            .expectNext(new OpenOpenings(true, List.of(), List.of()))
             .verifyComplete();
     }
 
@@ -112,7 +143,7 @@ class RainOpeningsTest {
             .expectSubscription()
             .expectNoEvent(Duration.ofSeconds(29))
             .thenAwait(Duration.ofSeconds(1))
-            .expectNext(new OpenOpenings(false, List.of()))
+            .expectNext(new OpenOpenings(false, List.of(), List.of()))
             .verifyComplete();
     }
 

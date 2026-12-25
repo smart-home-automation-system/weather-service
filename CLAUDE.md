@@ -20,7 +20,7 @@ the service code) holds everywhere else.
   notifications to `/notification` (user `notification`, a second connection - the alerts of
   `StationWatch`, Discord channel `alerts` through `notification-service`);
   calls `database-service` (device registry) over k8s DNS (`internal.service.database`), `heating-service`
-  (`internal.service.heating`, the opening sensors when a rain starts, HAS-638 - it reads `/current` of this service, and
+  (`internal.service.heating`, the opening sensors when a rain starts, HAS-638, and every minute while it goes on, HAS-639 - it reads `/current` of this service, and
   neither needs the other to start), and the gateway of the station through `shelly-client` (`Shelly.GetComponents`, reads only). The read API
   (HAS-238) is routed by `api-gateway-service` as a GET allowlist of four paths (HAS-239, HAS-633) - a new
   endpoint needs a gateway release. Read by the dashboard; `/current` also by blinds, energy, gate, amx and
@@ -37,7 +37,8 @@ the service code) holds everywhere else.
   `V4__air_quality_alert.sql` (HAS-429: the episodes of smog, one open at a time), `V5__air_sensor_runtime.sql`
   (HAS-437: the hours of the laser, one row per sensor), `V6__precipitation_in_millimetres.sql` (HAS-631: the stored
   rain counter divided by 10), `V7__rain_episode.sql` (HAS-632: the episodes of rain),
-  `V8__rain_episode_told.sql` (HAS-638: when the start and the end of an episode were told); the next migration is V9.
+  `V8__rain_episode_told.sql` (HAS-638: when the start and the end of an episode were told), `V9__rain_openings_told.sql`
+  (HAS-639: the openings told as open in an episode); the next migration is V10.
 - Integrates with hardware: the WS90 (`08:b9:5f:d1:e6:71`, registry id 55) through the Plug S Gen3
   TREADMILL (registry id 54), paired in HAS-234 - the notes, the sensor ids and how to re-pair are in
   `deployment-tools/scripts/shelly/devices.md`. Every device runs with `enable_rpc: false`, so only
@@ -274,6 +275,19 @@ the service code) holds everywhere else.
   - Off in the `local` document: a local run publishes to `dev` but marks the row of the production database, and the
     pod would tell nobody. A rehearsal on a throwaway database switches it on.
   - **Deploy order**: notification-service >= 0.22.1 and heating-service >= 1.26.0 run first.
+- **The openings open while it rains** (HAS-639): `RainOpeningPoll` (`fixedDelay` PT1M, not configurable, bounded at 2 min)
+  -> `RainOpeningNotifier.check`, one `room opening open rain` per opening and episode (`subject` the registry name, `room`,
+  `deviceId` the sensor, `reminder` 0). Under the same switch, so off in `local` too.
+  - It tells that an opening **is open**, never that it was opened just now. So an opening the start named with `(?)` is told
+    once it is known to be open (owner, 2026-12-25), and so is every open one after a start with `openingsKnown` false. One
+    named as open is never told again, nor one closed and opened anew in the same rain. Unknown says nothing.
+  - `rain_episode.openings_told` (V9, `BIGINT[]`) is the whole memory: `markStartedTold` writes the sensors the start named
+    as open **in the statement of its mark**, `markOpeningTold` appends one. `NULL` - the start is not told yet, or 0.11.0
+    told it without keeping the names: `findRaining` skips that episode, so nothing is told twice across the upgrade.
+  - `markStartedTold` writes only while `started_told_at` is empty: repeated after a lost answer it would take back the
+    openings told since. An array is bound as `Long[]` - a collection in a `@Query` becomes a list of parameters.
+  - Two tasks and one row, without a race: this one touches an episode only after the start was marked.
+  - A failed read is one WARN a pass and nothing told; heating-service is asked only while a told rain goes on.
 - **The retention** (`WeatherRetention`, 03:10 house time): rows older than `weather.retention`
   (730d, `@DurationUnit(DAYS)`, 30d-3650d, `RetentionPropertiesTest`), never the latest row. The air quality
   rides the same rows (V3) - nothing of its own to delete.

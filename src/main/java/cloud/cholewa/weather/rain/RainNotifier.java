@@ -36,7 +36,8 @@ import java.util.Set;
  * late would replace the start of the next rain.
  * <p>
  * Notification first, mark after: only the confirm of the broker counts. A mark that could not be written is kept and
- * written by the next pass, before anything else is told.
+ * written by the next pass, before anything else is told. The start is marked together with the openings it named as open
+ * (V9): RainOpeningNotifier tells the others.
  */
 @Slf4j
 @Component
@@ -87,16 +88,19 @@ public class RainNotifier {
     }
 
     private Mono<Void> tell(final Station station, final RainEpisodeEntity episode) {
-        return notification(station, episode)
-            .flatMap(this::publish)
-            .then(Mono.fromSupplier(() -> told(episode)))
+        return message(station, episode).flatMap(message -> tell(episode, message));
+    }
+
+    private Mono<Void> tell(final RainEpisodeEntity episode, final Message message) {
+        return publish(message.notification())
+            .then(Mono.fromSupplier(() -> told(episode, message)))
             .flatMap(this::mark);
     }
 
-    private Mono<HouseholdNotification> notification(final Station station, final RainEpisodeEntity episode) {
+    private Mono<Message> message(final Station station, final RainEpisodeEntity episode) {
         return episode.isOpen()
-            ? rainOpenings.read().map(openings -> started(station, episode, openings))
-            : Mono.just(over(station, episode));
+            ? rainOpenings.read().map(openings -> new Message(started(station, episode, openings), openings.open()))
+            : Mono.just(new Message(over(station, episode), List.of()));
     }
 
     private HouseholdNotification started(final Station station, final RainEpisodeEntity episode, final OpenOpenings openings) {
@@ -129,8 +133,8 @@ public class RainNotifier {
             .timeout(PUBLISH_TIMEOUT);
     }
 
-    private Told told(final RainEpisodeEntity episode) {
-        final Told told = new Told(episode.id(), episode.isOpen(), clock.instant());
+    private Told told(final RainEpisodeEntity episode, final Message message) {
+        final Told told = new Told(episode.id(), episode.isOpen(), clock.instant(), message.open());
         unmarked.add(told);
         return told;
     }
@@ -143,7 +147,7 @@ public class RainNotifier {
 
     private Mono<Long> markIn(final Told told) {
         return told.start()
-            ? rainEpisodeRepository.markStartedTold(told.episodeId(), told.at())
+            ? rainEpisodeRepository.markStartedTold(told.episodeId(), told.at(), told.open().toArray(Long[]::new))
             : rainEpisodeRepository.markOverTold(told.episodeId(), told.at());
     }
 
@@ -151,6 +155,10 @@ public class RainNotifier {
         return LocalDateTime.ofInstant(at.truncatedTo(ChronoUnit.SECONDS), clock.getZone());
     }
 
-    private record Told(long episodeId, boolean start, Instant at) {
+    //open - the sensors a start names as open
+    private record Message(HouseholdNotification notification, List<Long> open) {
+    }
+
+    private record Told(long episodeId, boolean start, Instant at, List<Long> open) {
     }
 }
